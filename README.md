@@ -6,6 +6,12 @@ Initial focus: Docusaurus sites that expose a **Next** button (docs navigation).
 
 When multiple scraped pages link to each other, docs2epub rewrites those links to stay inside the generated EPUB.
 
+EPUB2 keeps preformatted code indentation and links to chapter sections after Pandoc
+splits the book. It renders TeX equations marked up by Sphinx and similar sites as
+embedded images, so they work without an internet connection. Equation rendering
+is local; `--no-images` still keeps equations. Unsupported equations retain their
+original TeX and cause a warning rather than losing content.
+
 ## Install (dev)
 
 This project uses Python 3.12+.

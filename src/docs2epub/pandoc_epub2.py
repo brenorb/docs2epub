@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-from .book_links import canonicalize_book_url, rewrite_internal_book_links
+from .epub2_html import prepare_documents, wrap_document
+from .epub2_math import embed_formulas
 from .kindle_html import clean_html_for_kindle_epub2
 from .kindle_images import KindleImageProcessor
 from .model import Chapter
@@ -20,22 +21,6 @@ class PandocEpub2Options:
   toc_depth: int = 2
   split_level: int = 1
   keep_images: bool = True
-
-
-def _wrap_html(title: str, body_html: str) -> str:
-  return f"""<!doctype html>
-<html lang=\"en\">
-  <head>
-    <meta charset=\"utf-8\" />
-    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />
-    <title>{title}</title>
-  </head>
-  <body>
-    <h1>{title}</h1>
-    {body_html}
-  </body>
-</html>
-"""
 
 
 def _summarize_pandoc_warnings(stderr: str) -> str:
@@ -74,10 +59,6 @@ def build_epub2_with_pandoc(
 
   opts = options or PandocEpub2Options()
   chapter_list = list(chapters)
-  chapter_file_by_url = {
-    canonicalize_book_url(ch.url): f"chapter_{ch.index:04d}.html" for ch in chapter_list
-  }
-
   out_path = Path(out_file).expanduser().resolve()
   out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -85,22 +66,19 @@ def build_epub2_with_pandoc(
     tmp_path = Path(tmp)
     image_processor = KindleImageProcessor(assets_dir=tmp_path / "assets") if opts.keep_images else None
 
-    html_files: list[str] = []
-    for ch in chapter_list:
-      html_with_rewritten_links = rewrite_internal_book_links(
-        ch.html,
-        current_url=ch.url,
-        chapter_file_by_url=chapter_file_by_url,
-      )
-      cleaned = clean_html_for_kindle_epub2(
-        html_with_rewritten_links,
-        keep_images=opts.keep_images,
-        base_url=ch.url,
+    fragments = [
+      clean_html_for_kindle_epub2(
+        ch.html, keep_images=opts.keep_images, base_url=ch.url,
         image_rewriter=image_processor.rewrite if image_processor is not None else None,
       )
-      html_doc = _wrap_html(ch.title, cleaned)
+      for ch in chapter_list
+    ]
+    documents = prepare_documents(chapter_list, fragments)
+    embed_formulas(pandoc, documents, tmp_path / "assets")
+    html_files: list[str] = []
+    for ch, document in zip(chapter_list, documents, strict=True):
       fp = tmp_path / f"chapter_{ch.index:04d}.html"
-      fp.write_text(html_doc, encoding="utf-8")
+      fp.write_text(wrap_document(document, title=ch.title, language=language), encoding="utf-8")
       html_files.append(fp.name)
 
     cmd: list[str] = [

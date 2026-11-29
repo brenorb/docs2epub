@@ -112,7 +112,7 @@ Issues: https://github.com/brenorb/docs2epub/issues""",
     "--no-images",
     dest="keep_images",
     action="store_false",
-    help="Drop images for a smaller/faster output.",
+    help="Drop site images (EPUB2 equations are still embedded).",
   )
 
   p.add_argument(
