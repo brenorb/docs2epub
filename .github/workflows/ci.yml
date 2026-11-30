@@ -24,5 +24,8 @@ jobs:
       - name: Install deps
         run: uv sync --extra dev
 
+      - name: Install Pandoc for offline EPUB2 integration tests
+        run: sudo apt-get update && sudo apt-get install -y pandoc
+
       - name: Run tests
         run: uv run pytest

@@ -214,4 +214,69 @@ def test_build_epub2_rewrites_internal_links_to_book_chapters(monkeypatch, tmp_p
     options=PandocEpub2Options(),
   )
 
-  assert 'href="chapter_0002.html#frag"' in captured["chapter_1"]
+  assert 'href="#docs2epub-ch2-a2"' in captured["chapter_1"]
+
+
+def test_epub2_preserves_sphinx_content_with_real_pandoc(tmp_path, monkeypatch):
+  import posixpath
+  from urllib.parse import urlsplit
+  from zipfile import ZipFile
+
+  from bs4 import BeautifulSoup
+
+  import shutil
+
+  pandoc = shutil.which("pandoc")
+  if not pandoc:
+    pytest.skip("Pandoc not available on PATH")
+  monkeypatch.setattr("docs2epub.pandoc_epub2.ensure_pandoc", lambda: pandoc)
+
+  chapters = [
+    Chapter(1, "Contents", "https://example.org/book/", r'''
+      <div id="contents"><h1>Contents<a class="headerlink" href="#contents">¶</a></h1>
+      <a href="proof.html#example">Jump to proof</a>
+      <a href="proof.html">Jump to chapter</a>
+      <a href="manual.pdf">Official PDF</a></div>
+    '''),
+    Chapter(2, "Proof", "https://example.org/book/proof.html", r'''
+      <div id="proof"><h1>Proof</h1>
+      <div id="example"><h2>Example</h2>
+      <div class="highlight-lean"><pre><span>example : True := by</span>
+  <span>trivial</span>
+</pre></div>
+      <p>For <span class="math notranslate nohighlight">\(\frac{x}{y}\)</span>:</p>
+      <div class="math notranslate nohighlight">\[g(i) = \begin{cases}f(i) &amp; \mbox{if $i &lt; n$} \\ f(0) &amp; \mbox{otherwise.}\end{cases}\]</div>
+      <a href="index.html#contents">Back to contents</a>
+      <a href="https://live.lean-lang.org/#code=example" target="_blank">try it!</a></div></div>
+    '''),
+  ]
+  output = tmp_path / "book.epub"
+  build_epub2_with_pandoc(
+    chapters=chapters, out_file=output, title="Fixture", author="Test",
+    language="en", publisher=None, identifier=None, verbose=False,
+  )
+  with ZipFile(output) as book:
+    documents = {
+      p: BeautifulSoup(book.read(p), "xml") for p in book.namelist()
+      if p.endswith(".xhtml")
+    }
+    links = {
+      a.get_text(strip=True): (p, a["href"])
+      for p, doc in documents.items() for a in doc.select("a[href]")
+    }
+    for label in ("Jump to proof", "Jump to chapter", "Back to contents"):
+      p, href = links[label]
+      u = urlsplit(href)
+      target = posixpath.normpath(posixpath.join(posixpath.dirname(p), u.path)) if u.path else p
+      assert not u.netloc and target in documents
+      assert documents[target].find(id=u.fragment)
+    assert links["Official PDF"][1] == "https://example.org/book/manual.pdf"
+    assert links["try it!"][1] == "https://live.lean-lang.org/#code=example"
+    code = [p.get_text().rstrip("\n") for doc in documents.values() for p in doc.find_all("pre")]
+    assert code == ["example : True := by\n  trivial"]
+    images = [(p, img) for p, doc in documents.items() for img in doc.select("img")]
+    assert len(images) == 2
+    assert any(img.get("alt") == r"\frac{x}{y}" for _, img in images)
+    for p, img in images:
+      asset = posixpath.normpath(posixpath.join(posixpath.dirname(p), img["src"]))
+      assert book.read(asset).startswith(b"\x89PNG\r\n\x1a\n")
