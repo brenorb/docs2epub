@@ -91,7 +91,7 @@ def _prepare_images(chapters: list[Chapter], *, keep_images: bool):
           images[target] = epub.EpubItem(
             uid=Path(target).stem,
             file_name=target,
-            media_type="image/gif" if suffix == ".gif" else "image/png",
+            media_type={".gif": "image/gif", ".jpg": "image/jpeg"}.get(suffix, "image/png"),
             content=(Path(temporary) / target).read_bytes(),
           )
         image["src"] = target

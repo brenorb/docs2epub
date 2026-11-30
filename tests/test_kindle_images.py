@@ -88,3 +88,15 @@ def test_kindle_image_processor_caches_downloaded_assets(tmp_path):
 
   assert a == b
   assert session.calls == ["https://example.com/docs/images/cover.png"]
+
+
+def test_jpeg_stays_compressed():
+  import io
+  from PIL import Image
+  from docs2epub.kindle_images import _to_kindle_image
+  buffer = io.BytesIO()
+  Image.new("RGB", (20, 20), "blue").save(buffer, format="JPEG")
+  raw = buffer.getvalue()
+  converted, suffix = _to_kindle_image(raw, media_type="image/jpeg", ext_hint=".jpg")
+  assert suffix == ".jpg"
+  assert converted == raw

@@ -32,8 +32,11 @@ class MathImage:
 
 def find_formulas(soup: BeautifulSoup) -> list[tuple[Tag, Formula]]:
   result = []
-  for tag in soup.select("span.math, div.math"):
+  for tag in soup.select("span.math, div.math, d-math"):
     if tag.find_parent(["pre", "code"]):
+      continue
+    if tag.name == "d-math":
+      result.append((tag, Formula(tag.get_text().strip(), tag.has_attr("block"))))
       continue
     match = _TEX.fullmatch(tag.get_text().strip())
     if match:
@@ -133,6 +136,9 @@ def embed_formulas(pandoc: str, documents: list[BeautifulSoup], assets_dir: Path
       continue
   failed = 0
   for tag, formula in occurrences:
+    if tag.name == "d-math":
+      tag.name = "div" if formula.display else "span"
+      tag.attrs.pop("block", None)
     image = cache.get(formula)
     if image is None:
       failed += 1

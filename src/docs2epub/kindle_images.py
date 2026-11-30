@@ -28,6 +28,8 @@ def _to_kindle_image(raw: bytes, *, media_type: str, ext_hint: str) -> tuple[byt
   try:
     with Image.open(io.BytesIO(raw)) as image:
       image.load()
+      if image.format == "JPEG":
+        return raw, ".jpg"
       # Kindle accepts PNG/JPEG/GIF. Normalize everything else to PNG.
       with io.BytesIO() as converted:
         image.save(converted, format="PNG")
