@@ -13,6 +13,7 @@ from ebooklib import epub
 from .book_links import canonicalize_book_url, remove_heading_keep_anchor, rewrite_internal_book_links
 from .model import Chapter
 from .kindle_images import KindleImageProcessor
+from .html_blocks import promote_paragraph_blocks
 
 
 EPUB_CSS = """
@@ -50,9 +51,10 @@ class EpubMetadata:
 
 def _extract_body_inner_html(html: str) -> str:
   soup = BeautifulSoup(html, "lxml")
+  promote_paragraph_blocks(soup)
   body = soup.find("body")
   if not body:
-    return html
+    return str(soup)
   return body.decode_contents()
 
 
