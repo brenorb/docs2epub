@@ -304,3 +304,16 @@ def test_epub2_preserves_definition_list_anchor_with_real_pandoc(tmp_path):
     u = urlsplit(link["href"])
     target = posixpath.normpath(posixpath.join(posixpath.dirname(source), u.path)) if u.path else source
     assert docs[target].find(id=u.fragment) is not None
+
+
+def test_epub2_keeps_footnote_text_with_real_pandoc(tmp_path):
+  import shutil
+  from zipfile import ZipFile
+  if not shutil.which("pandoc"):
+    pytest.skip("Pandoc not available on PATH")
+  out = tmp_path / "notes.epub"
+  html = '<p>Main text<a href="#fn1" id="fnref1" class="footnote-ref" role="doc-noteref"><sup>1</sup></a></p><section class="footnotes" role="doc-endnotes"><ol><li id="fn1"><p>FOOTNOTE_SENTINEL Detailed explanation of this reference.<a href="#fnref1" role="doc-backlink">↩</a></p></li></ol></section>'
+  build_epub2_with_pandoc(chapters=[Chapter(1, "Notes", "https://example.com/book", html)],
+    out_file=out, title="Book", author="Author", language="en", publisher=None, identifier=None, verbose=False)
+  with ZipFile(out) as z:
+    assert any(b"FOOTNOTE_SENTINEL" in z.read(n) for n in z.namelist() if n.endswith(".xhtml"))

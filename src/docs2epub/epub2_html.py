@@ -46,7 +46,11 @@ def prepare_documents(chapters: list[Chapter], fragments: list[str]) -> list[Bea
       new_id = f"{chapter_id}-a{position}"
       anchors.setdefault(original_id, new_id)
       t["id"] = new_id
-      if t.name not in {"h1", "h2", "h3", "h4", "h5", "h6", "span", "a"}:
+      is_footnote = t.name == "li" and (
+        t.find_parent(attrs={"role": "doc-endnotes"}) is not None
+        or t.find_parent(class_="footnotes") is not None
+      )
+      if t.name not in {"h1", "h2", "h3", "h4", "h5", "h6", "span", "a"} and not is_footnote:
         # Pandoc discards attributes on definition terms and several other
         # HTML nodes. Explicit spans keep these API and figure anchors alive.
         marker = doc.new_tag("span", id=new_id)
