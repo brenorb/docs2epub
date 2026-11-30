@@ -304,6 +304,11 @@ def test_prose_links_do_not_expand_into_other_books(monkeypatch):
 
 def test_github_book_index_expands_asciidoc_chapters(monkeypatch):
   import requests
+  rendered = {
+    "== First\n\nFirst chapter.": "<h1>First</h1><p>First chapter.</p>",
+    "== Second\n\nSecond chapter.": "<h1>Second</h1><p>Second chapter.</p>",
+  }
+  monkeypatch.setattr("docs2epub.source_documents.render_asciidoc", rendered.__getitem__)
   start = "https://github.com/example/book/blob/main/BOOK.md"
   raw = "https://raw.githubusercontent.com/example/book/main/"
   pages = {

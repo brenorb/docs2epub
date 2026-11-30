@@ -46,6 +46,15 @@ def prepare_documents(chapters: list[Chapter], fragments: list[str]) -> list[Bea
       new_id = f"{chapter_id}-a{position}"
       anchors.setdefault(original_id, new_id)
       t["id"] = new_id
+      if t.name not in {"h1", "h2", "h3", "h4", "h5", "h6", "span", "a"}:
+        # Pandoc discards attributes on definition terms and several other
+        # HTML nodes. Explicit spans keep these API and figure anchors alive.
+        marker = doc.new_tag("span", id=new_id)
+        t.attrs.pop("id")
+        if t.name in {"dt", "td", "th", "li"}:
+          t.insert(0, marker)
+        else:
+          t.insert_before(marker)
     destinations[_key(chapter.url)] = (chapter_id, anchors)
     for tag in doc.select("a.headerlink"):
       # Sphinx's paragraph sign is a web-only heading permalink.

@@ -100,3 +100,17 @@ def test_jpeg_stays_compressed():
   converted, suffix = _to_kindle_image(raw, media_type="image/jpeg", ext_hint=".jpg")
   assert suffix == ".jpg"
   assert converted == raw
+
+
+def test_failed_image_download_is_cached(tmp_path):
+  import requests
+  class FailedSession:
+    calls = 0
+    def get(self, url, timeout):
+      self.calls += 1
+      raise requests.Timeout("unavailable")
+  session = FailedSession()
+  processor = KindleImageProcessor(assets_dir=tmp_path / "assets", session=session)
+  assert processor.rewrite("/missing.png", "https://example.com") is None
+  assert processor.rewrite("/missing.png", "https://example.com") is None
+  assert session.calls == 1

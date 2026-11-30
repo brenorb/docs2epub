@@ -1,8 +1,56 @@
 from __future__ import annotations
 
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, unquote
+from dataclasses import replace
+import re
 
 from bs4 import BeautifulSoup, Tag
+from .model import Chapter
+
+
+def repair_book_fragments(chapters: list[Chapter]) -> list[Chapter]:
+  """Resolve static equivalents of generated headings and legacy figure links."""
+  documents = [BeautifulSoup(ch.html, "lxml") for ch in chapters]
+  targets: dict[str, dict[str, str]] = {}
+  aliases: dict[str, dict[str, set[str]]] = {}
+  global_ids: dict[str, set[str]] = {}
+
+  def normalized(value: str) -> str:
+    return re.sub(r"[\W_]+", "", unquote(value)).casefold()
+
+  for chapter, doc in zip(chapters, documents, strict=True):
+    key = canonicalize_book_url(chapter.url)
+    ids = {str(tag["id"]) for tag in doc.find_all(id=True)}
+    for heading in doc.find_all(re.compile(r"^h[1-6]$")):
+      if not heading.get("id"):
+        candidate = re.sub(r"[^\w]+", "-", heading.get_text(" ", strip=True).lower()).strip("-")
+        if candidate and candidate not in ids:
+          heading["id"] = candidate
+          ids.add(candidate)
+    targets[key] = {value: value for value in ids}
+    aliases[key] = {}
+    for value in ids:
+      global_ids.setdefault(value, set()).add(chapter.url)
+      variants = [value, re.sub(r"^(fig|tbl|eq|sec)-", "", value)]
+      for variant in variants:
+        aliases[key].setdefault(normalized(variant), set()).add(value)
+
+  for chapter, doc in zip(chapters, documents, strict=True):
+    for link in doc.select("a[href]"):
+      href = str(link["href"])
+      parsed = urlparse(urljoin(chapter.url, href))
+      fragment = unquote(parsed.fragment)
+      key = canonicalize_book_url(parsed.geturl())
+      if not fragment or key not in targets or fragment in targets[key]:
+        continue
+      candidates = aliases[key].get(normalized(fragment), set())
+      if len(candidates) == 1:
+        repaired = next(iter(candidates))
+        link["href"] = href.split("#", 1)[0] + "#" + repaired
+      elif href.startswith("#") and len(global_ids.get(fragment, set())) == 1:
+        link["href"] = next(iter(global_ids[fragment])) + "#" + fragment
+  return [replace(ch, html=doc.body.decode_contents() if doc.body else str(doc))
+          for ch, doc in zip(chapters, documents, strict=True)]
 
 
 def canonicalize_book_url(url: str) -> str:

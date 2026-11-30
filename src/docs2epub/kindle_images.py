@@ -64,9 +64,8 @@ class KindleImageProcessor:
     if parsed.scheme not in {"http", "https"}:
       return None
 
-    cached = self._cache.get(abs_url)
-    if cached is not None:
-      return cached
+    if abs_url in self._cache:
+      return self._cache[abs_url]
 
     rel = self._download_and_convert(abs_url)
     self._cache[abs_url] = rel

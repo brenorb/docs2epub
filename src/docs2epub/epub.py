@@ -10,7 +10,7 @@ from typing import Iterable
 from bs4 import BeautifulSoup
 from ebooklib import epub
 
-from .book_links import canonicalize_book_url, remove_heading_keep_anchor, rewrite_internal_book_links
+from .book_links import canonicalize_book_url, remove_heading_keep_anchor, rewrite_internal_book_links, repair_book_fragments
 from .model import Chapter
 from .kindle_images import KindleImageProcessor
 from .html_blocks import promote_paragraph_blocks
@@ -110,7 +110,7 @@ def build_epub(
 ) -> Path:
   out_path = Path(out_file)
   out_path.parent.mkdir(parents=True, exist_ok=True)
-  chapter_list, images = _prepare_images(list(chapters), keep_images=keep_images)
+  chapter_list, images = _prepare_images(repair_book_fragments(list(chapters)), keep_images=keep_images)
   chapter_file_by_url = {canonicalize_book_url(ch.url): f"chap_{ch.index:03d}.xhtml" for ch in chapter_list}
 
   book = epub.EpubBook()

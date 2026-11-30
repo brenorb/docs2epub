@@ -280,3 +280,27 @@ def test_epub2_preserves_sphinx_content_with_real_pandoc(tmp_path, monkeypatch):
     for p, img in images:
       asset = posixpath.normpath(posixpath.join(posixpath.dirname(p), img["src"]))
       assert book.read(asset).startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_epub2_preserves_definition_list_anchor_with_real_pandoc(tmp_path):
+  import shutil
+  from zipfile import ZipFile
+  from bs4 import BeautifulSoup
+  if not shutil.which("pandoc"):
+    pytest.skip("Pandoc not available on PATH")
+  out = tmp_path / "api.epub"
+  build_epub2_with_pandoc(
+    chapters=[
+      Chapter(1, "Intro", "https://example.com/intro", '<p><a href="/api#function">API function</a></p>'),
+      Chapter(2, "API", "https://example.com/api", '<dl><dt id="function">function()</dt><dd><p>Details.</p></dd></dl>'),
+    ], out_file=out, title="Book", author="Author", language="en",
+    publisher=None, identifier=None, verbose=False,
+  )
+  import posixpath
+  from urllib.parse import urlsplit
+  with ZipFile(out) as z:
+    docs = {n: BeautifulSoup(z.read(n), "xml") for n in z.namelist() if n.endswith(".xhtml")}
+    source, link = next((n, a) for n, d in docs.items() for a in d.select("a[href]") if a.get_text() == "API function")
+    u = urlsplit(link["href"])
+    target = posixpath.normpath(posixpath.join(posixpath.dirname(source), u.path)) if u.path else source
+    assert docs[target].find(id=u.fragment) is not None

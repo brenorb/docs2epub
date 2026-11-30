@@ -45,3 +45,23 @@ def test_global_links_and_duplicate_ids_are_scoped_per_chapter():
   assert links["Chapter"] == "#chapter-two"
   assert links["External"] == "https://elsewhere.test/page#details"
   assert {el["id"] for el in first.find_all(id=True)}.isdisjoint({el["id"] for el in second.find_all(id=True)})
+
+
+def test_repairs_dynamic_heading_and_legacy_figure_fragments():
+  from docs2epub.book_links import repair_book_fragments
+  chapters = [Chapter(1, "Book", "https://example.com/book",
+    '<a href="#mixed_precision_training">Precision</a><h2>Mixed precision training</h2>'
+    '<a href="#example_figure">Figure</a><div id="fig-example_figure">Image</div>')]
+  fixed = repair_book_fragments(chapters)
+  soup = BeautifulSoup(fixed[0].html, "lxml")
+  for a in soup.select("a[href]"):
+    assert soup.find(id=a["href"].split("#", 1)[1]) is not None
+
+
+def test_asciidoc_fragment_can_target_unique_anchor_in_other_chapter():
+  from docs2epub.book_links import repair_book_fragments
+  fixed = repair_book_fragments([
+    Chapter(1, "One", "https://example.com/one", '<a href="#key">Key</a>'),
+    Chapter(2, "Two", "https://example.com/two", '<h2 id="key">Key</h2>'),
+  ])
+  assert BeautifulSoup(fixed[0].html, "lxml").a["href"] == "https://example.com/two#key"

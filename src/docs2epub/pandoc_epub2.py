@@ -9,6 +9,7 @@ from typing import Iterable
 
 from .epub2_html import prepare_documents, wrap_document
 from .epub2_math import embed_formulas
+from .book_links import repair_book_fragments
 from .kindle_html import clean_html_for_kindle_epub2
 from .kindle_images import KindleImageProcessor
 from .model import Chapter
@@ -58,7 +59,7 @@ def build_epub2_with_pandoc(
   pandoc = ensure_pandoc()
 
   opts = options or PandocEpub2Options()
-  chapter_list = list(chapters)
+  chapter_list = repair_book_fragments(list(chapters))
   out_path = Path(out_file).expanduser().resolve()
   out_path.parent.mkdir(parents=True, exist_ok=True)
 

@@ -3,6 +3,9 @@ import pytest
 
 
 def test_asciidoc_preserves_headings_code_and_images():
+  import shutil
+  if not shutil.which("pandoc"):
+    pytest.skip("Pandoc not available on PATH")
   html = render_asciidoc('== Introduction\n\nA *bold* paragraph.\n\n----\nx = 1\n----\n\nimage::images/example.png[Example]\n')
   assert "Introduction</h1>" in html
   assert "<strong>bold</strong>" in html
