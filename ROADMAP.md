@@ -9,3 +9,4 @@ https://rlhfbook.com/
 https://huggingface.co/spaces/nanotron/ultrascale-playbook
 https://wesmckinney.com/book/
 https://github.com/bitcoinbook/bitcoinbook/blob/develop/BOOK.md
+https://leanprover-community.github.io/logic_and_proof/
