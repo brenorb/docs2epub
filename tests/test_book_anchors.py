@@ -65,3 +65,12 @@ def test_asciidoc_fragment_can_target_unique_anchor_in_other_chapter():
     Chapter(2, "Two", "https://example.com/two", '<h2 id="key">Key</h2>'),
   ])
   assert BeautifulSoup(fixed[0].html, "lxml").a["href"] == "https://example.com/two#key"
+
+
+def test_missing_source_fragment_is_not_rewritten_to_broken_book_link():
+  from docs2epub.book_links import rewrite_internal_book_links
+  html = rewrite_internal_book_links('<a href="/two#removed-section">Reference</a>',
+    current_url="https://example.com/one",
+    chapter_file_by_url={"https://example.com/one": "one.xhtml", "https://example.com/two": "two.xhtml"},
+    chapter_anchors_by_url={"https://example.com/one": set(), "https://example.com/two": {"existing"}})
+  assert BeautifulSoup(html, "lxml").a["href"] == "https://example.com/two#removed-section"

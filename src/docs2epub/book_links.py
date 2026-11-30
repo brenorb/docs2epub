@@ -72,6 +72,7 @@ def rewrite_internal_book_links(
   *,
   current_url: str,
   chapter_file_by_url: dict[str, str],
+  chapter_anchors_by_url: dict[str, set[str]] | None = None,
 ) -> str:
   soup = BeautifulSoup(html_fragment, "lxml")
   current_key = canonicalize_book_url(current_url)
@@ -81,7 +82,7 @@ def rewrite_internal_book_links(
     raw_href = str(anchor.get("href") or "").strip()
     if not raw_href or raw_href.startswith(("mailto:", "tel:", "javascript:")):
       continue
-    if raw_href.startswith("#") and not (current_book_href or "").startswith("#"):
+    if raw_href.startswith("#") and chapter_anchors_by_url is None and not (current_book_href or "").startswith("#"):
       continue
 
     abs_url = urljoin(current_url, raw_href)
@@ -92,6 +93,10 @@ def rewrite_internal_book_links(
     target_key = canonicalize_book_url(abs_url)
     target_book_href = chapter_file_by_url.get(target_key)
     if not target_book_href:
+      continue
+    if (parsed.fragment and chapter_anchors_by_url is not None
+        and unquote(parsed.fragment) not in chapter_anchors_by_url.get(target_key, set())):
+      anchor["href"] = abs_url
       continue
 
     # Pandoc combines its inputs, then splits the EPUB into new filenames.

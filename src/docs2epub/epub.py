@@ -112,6 +112,10 @@ def build_epub(
   out_path.parent.mkdir(parents=True, exist_ok=True)
   chapter_list, images = _prepare_images(repair_book_fragments(list(chapters)), keep_images=keep_images)
   chapter_file_by_url = {canonicalize_book_url(ch.url): f"chap_{ch.index:03d}.xhtml" for ch in chapter_list}
+  chapter_anchors_by_url = {
+    canonicalize_book_url(ch.url): {str(tag["id"]) for tag in BeautifulSoup(ch.html, "lxml").find_all(id=True)}
+    for ch in chapter_list
+  }
 
   book = epub.EpubBook()
   for image in images:
@@ -145,6 +149,7 @@ def build_epub(
       ch.html,
       current_url=ch.url,
       chapter_file_by_url=chapter_file_by_url,
+      chapter_anchors_by_url=chapter_anchors_by_url,
     )
     body_inner = _extract_body_inner_html(html_with_rewritten_links)
     body_inner = _strip_first_h1(body_inner)
