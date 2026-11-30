@@ -15,6 +15,7 @@ import requests
 
 from .docusaurus_next import DocusaurusNextOptions, iter_docusaurus_next
 from .epub import EpubMetadata, build_epub
+from .kindle_email import SmtpSettings, send_epub_to_kindle, validate_email
 from .pandoc_epub2 import PandocEpub2Options, build_epub2_with_pandoc
 
 
@@ -84,6 +85,8 @@ Issues: https://github.com/brenorb/docs2epub/issues""",
                  help="Delay between page requests in seconds (default: %(default)s; range: 0-86400).")
   p.add_argument("--timeout", type=float, default=30.0, help="Page request timeout in seconds (default: 30).")
   p.add_argument("--version", action="version", version=f"docs2epub {version('docs2epub')}")
+  p.add_argument("-k", "--kindle", "--kindle-email", dest="kindle_email", metavar="EMAIL",
+                 help="Email the saved EPUB using DOCS2EPUB_SMTP_* settings.")
   p.add_argument("--json", action="store_true", help="Print a JSON result summary to stdout.")
   p.add_argument("-q", "--quiet", action="store_true", help="Suppress progress messages; keep the result and errors.")
   p.add_argument("-n", "--dry-run", action="store_true", help="Show the conversion plan without network requests or file writes.")
@@ -174,6 +177,8 @@ def _run(argv: list[str] | None) -> int:
     parser.error("provide a starting URL and output EPUB path; run docs2epub --help for examples")
   if out_value == "-" and args.json:
     parser.error("choose either binary EPUB stdout (-) or --json summary, not both")
+  if out_value == "-" and args.kindle_email:
+    parser.error("Kindle delivery requires an output file path")
   if out_value == "-" and not args.dry_run and sys.stdout.isatty():
     parser.error("refusing to write binary EPUB data to a terminal; redirect stdout or choose an output file")
 
@@ -193,6 +198,14 @@ def _run(argv: list[str] | None) -> int:
     parser.error("--sleep-s must be a finite nonnegative number no greater than 86400 seconds")
   if not math.isfinite(args.timeout) or not 0 < args.timeout <= 86400:
     parser.error("--timeout must be a finite positive number no greater than 86400 seconds")
+  args.smtp_settings = None
+  if args.kindle_email:
+    try:
+      args.kindle_email = validate_email(args.kindle_email)
+      if not args.dry_run:
+        args.smtp_settings = SmtpSettings.from_env()
+    except ValueError as exc:
+      raise SystemExit(str(exc)) from None
 
   inferred_title, inferred_author, inferred_language = _infer_defaults(start_url)
 
@@ -277,10 +290,14 @@ def _convert(args, options, title, author, language, out_value) -> int:
       os.chmod(out_path, out_path_value.stat().st_mode & 0o777)
     os.replace(out_path, out_path_value)
 
+  if not args.json:
+    print(f"EPUB written to: {out_path_value} ({size_bytes / (1024 * 1024):.2f} MB)")
+  if args.smtp_settings is not None:
+    send_epub_to_kindle(out_path_value, args.kindle_email, args.smtp_settings)
+    if not args.quiet:
+      print("SMTP server accepted the EPUB for Kindle delivery.", file=sys.stderr)
   if args.json:
     print(json.dumps({"ok": True, "output": str(out_path_value), "pages": len(chapters),
                       "size_bytes": size_bytes, "format": args.format}, indent=2))
-  else:
-    print(f"EPUB written to: {out_path_value} ({size_bytes / (1024 * 1024):.2f} MB)")
   sys.stdout.flush()
   return 0
