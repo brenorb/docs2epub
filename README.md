@@ -2,7 +2,11 @@
 
 Turn documentation sites into an EPUB (Kindle-friendly).
 
-Initial focus: Docusaurus sites that expose a **Next** button (docs navigation).
+Sources can expose a sidebar, a chapter index, or **Next** navigation. Static
+navigation markup in local JavaScript components and books hosted in a primary
+iframe are also supported. GitHub Markdown book indexes can link to Markdown
+or AsciiDoc chapters. AsciiDoc includes are fetched within the source directory;
+local file includes and executable source directives are blocked.
 
 When multiple scraped pages link to each other, docs2epub rewrites those links to stay inside the generated EPUB.
 Both EPUB2 and EPUB3 preserve paragraph blocks declared with `data-as="p"`, so

@@ -1,6 +1,6 @@
 [project]
 name = "docs2epub"
-version = "0.1.20"
+version = "0.1.21"
 description = "Turn documentation sites into an EPUB (Kindle-friendly)."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -9,6 +9,7 @@ authors = [
   { name = "Breno Brito" },
 ]
 dependencies = [
+  "asciidoc>=10.2,<11",
   "beautifulsoup4>=4.14.3",
   "cairosvg>=2.8.2",
   "ebooklib>=0.20",

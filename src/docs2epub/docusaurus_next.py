@@ -155,6 +155,8 @@ def _canonicalize_url(url: str) -> str:
 def _infer_root_path(start_url: str) -> str:
   parsed = urlparse(start_url)
   path = (parsed.path or "").rstrip("/")
+  if parsed.path.endswith("/"):
+    return path
   if not path:
     return ""
   parts = path.split("/")
@@ -521,6 +523,23 @@ def _extract_content_urls(
   return urls
 
 
+def _is_link_index(container: Tag) -> bool:
+  text = container.get_text(" ", strip=True)
+  linked_text = " ".join(a.get_text(" ", strip=True) for a in container.find_all("a", href=True))
+  return bool(linked_text) and len(linked_text) >= len(text) / 2
+
+
+def _extract_book_index_urls(container: Tag, *, base_url: str, start_url: str) -> list[str]:
+  lists = [element for element in container.find_all(["ol", "ul"])
+           if element.find_parent(["ol", "ul"]) is None]
+  groups = [_extract_content_urls(element, base_url=base_url, start_url=start_url) for element in lists]
+  groups.sort(key=len, reverse=True)
+  # A dominant chapter list outranks small lists promoting other books.
+  if groups and len(groups[0]) >= 10 and len(groups[0]) > sum(map(len, groups[1:])):
+    return groups[0]
+  return _extract_content_urls(container, base_url=base_url, start_url=start_url)
+
+
 def _extract_llms_index_url(
   soup: BeautifulSoup,
   *,
@@ -604,7 +623,8 @@ def _remove_documentation_index_preamble(article: Tag) -> None:
 
 
 def _extract_title(article: Tag, *, fallback_index: int) -> str:
-  for heading in article.find_all(re.compile(r"^h[1-6]$")):
+  headings = article.find_all("h1") or article.find_all(re.compile(r"^h[1-6]$"))
+  for heading in headings:
     text = " ".join(heading.get_text(" ", strip=True).split())
     if not text:
       continue
@@ -648,6 +668,11 @@ def _extract_next_url(soup: BeautifulSoup, base_url: str) -> str | None:
   return None
 
 
+def _response_soup(response: requests.Response) -> BeautifulSoup:
+  # Parse bytes so the HTML charset overrides Requests' HTTP default of Latin-1.
+  return BeautifulSoup(getattr(response, "content", response.text), "lxml")
+
+
 def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
   session = requests.Session()
   session.headers.update({"User-Agent": options.user_agent})
@@ -658,13 +683,34 @@ def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
 
   visited: set[str] = set()
   chapters: list[Chapter] = []
+  resolved_urls: dict[str, str] = {}
 
   def fetch_soup(target_url: str) -> BeautifulSoup:
     resp = session.get(target_url, timeout=options.timeout)
     resp.raise_for_status()
-    return BeautifulSoup(resp.text, "lxml")
+    resolved_urls[target_url] = getattr(resp, "url", None) or target_url
+    return _response_soup(resp)
 
-  initial_soup = fetch_soup(url)
+  fallback_source = None
+  try:
+    initial_soup = fetch_soup(url)
+  except requests.HTTPError:
+    repo = _github_repo_parts(url)
+    if repo is None or repo[4] != "blob" or not _is_markdown_url(url):
+      raise
+    _, _, owner, name, _, tail = repo
+    fallback_source = f"https://raw.githubusercontent.com/{owner}/{name}/{'/'.join(tail)}"
+    initial_soup = BeautifulSoup("<body></body>", "lxml")
+  # A short application shell may delegate its entire book to one iframe.
+  frames = initial_soup.select("iframe[src]")
+  primary = _extract_article(initial_soup)
+  if len(frames) == 1 and len(primary.get_text(" ", strip=True)) < 200 and not primary.find("h1"):
+    embedded_url = urljoin(url, frames[0]["src"])
+    if urlparse(embedded_url).scheme in {"http", "https"}:
+      initial_soup = fetch_soup(embedded_url)
+      url = embedded_url
+      base_url = options.base_url or url
+      crawl_scope_url = url
   canonical = _extract_canonical_url(initial_soup, base_url=url)
   if options.base_url is None and canonical:
     start_origin = urlparse(url).netloc.lower()
@@ -677,14 +723,39 @@ def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
         initial_soup = fetch_soup(url)
 
   github_tree_urls = _extract_github_tree_markdown_urls(initial_soup, start_url=url)
-  github_blob_raw_url = _extract_github_blob_raw_url(initial_soup, start_url=url)
+  github_blob_raw_url = fallback_source or _extract_github_blob_raw_url(initial_soup, start_url=url)
   sidebar_urls = _extract_sidebar_urls(initial_soup, base_url=base_url, start_url=crawl_scope_url)
+  if not sidebar_urls and initial_soup.find(lambda tag: "-" in tag.name and "nav" in tag.name):
+    for script in initial_soup.select("script[src]"):
+      script_url = urljoin(url, script["src"])
+      parsed_script = urlparse(script_url)
+      if parsed_script.netloc != urlparse(url).netloc or "nav" not in parsed_script.path.lower():
+        continue
+      response = session.get(script_url, timeout=options.timeout)
+      response.raise_for_status()
+      # Read literal markup only. Never execute downloaded JavaScript.
+      navigation = _response_soup(response).find("nav")
+      if navigation is not None:
+        lists = navigation.find_all("ol")
+        containers = lists or [navigation]
+        sidebar_urls = list(dict.fromkeys(
+          link for container in containers for link in _extract_content_urls(
+            container, base_url=url, start_url=crawl_scope_url)))
+        if sidebar_urls:
+          break
+  if not sidebar_urls:
+    content = _extract_article(initial_soup)
+    heading = content.find("h1")
+    if heading and heading.get_text(strip=True).lower() in {"index", "contents", "table of contents"}:
+      sidebar_urls = _extract_book_index_urls(content, base_url=base_url, start_url=crawl_scope_url)
   llms_index_url = _extract_llms_index_url(initial_soup, base_url=base_url, start_url=crawl_scope_url)
   initial_key = _canonicalize_url(url)
   github_markdown_seen: set[str] = set()
   markdown_seen: set[str] = set()
 
   def consume_markdown_url(raw_url: str) -> None:
+    if options.max_pages is not None and len(chapters) >= options.max_pages:
+      return
     current_url = raw_url
     redirects_seen: set[str] = set()
 
@@ -713,13 +784,34 @@ def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
         return
       markdown_seen.add(final_key)
 
-      article = _markdown_to_html(resp.text)
+      if urlparse(current_url).path.endswith((".adoc", ".asciidoc")):
+        from .source_documents import expand_asciidoc_includes, render_asciidoc
+        def fetch_include(source_url: str) -> str:
+          response = session.get(source_url, timeout=options.timeout)
+          response.raise_for_status()
+          response.encoding = "utf-8"
+          return response.text
+        source = expand_asciidoc_includes(resp.text, current_url, fetch_include)
+        article = BeautifulSoup(f"<body>{render_asciidoc(source)}</body>", "lxml").body
+      else:
+        article = _markdown_to_html(resp.text)
       _remove_documentation_index_preamble(article)
+      _remove_unwanted(article)
       _absolutize_urls(article, base_url=current_url)
       title = _extract_title(article, fallback_index=len(chapters) + 1)
       _remove_title_heading(article, title)
       html = article.decode_contents()
       chapters.append(Chapter(index=len(chapters) + 1, title=title, url=current_url, html=html))
+
+      if _is_link_index(article):
+        source_directory = current_url.rsplit("/", 1)[0] + "/"
+        linked_sources = list(dict.fromkeys(
+          str(a["href"]) for a in article.find_all("a", href=True)
+          if str(a["href"]).startswith(source_directory)
+          and urlparse(str(a["href"])).path.endswith((*_MARKDOWN_EXTENSIONS, ".adoc", ".asciidoc"))
+        ))
+        for linked_source in linked_sources:
+          consume_markdown_url(linked_source)
 
       if options.sleep_s > 0 and (options.max_pages is None or len(chapters) < options.max_pages):
         import time
@@ -738,7 +830,6 @@ def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
     key = _canonicalize_url(target_url)
     if key in visited:
       return None
-    visited.add(key)
 
     page_soup = soup
     if page_soup is None:
@@ -749,6 +840,12 @@ def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
         if status in {404, 410} and key != initial_key:
           return None
         raise
+
+    target_url = resolved_urls.get(target_url, target_url)
+    final_key = _canonicalize_url(target_url)
+    if final_key in visited:
+      return None
+    visited.update((key, final_key))
 
     try:
       article = _extract_article(page_soup)
@@ -823,7 +920,8 @@ def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
       if article is None:
         idx += 1
         continue
-      extra = _extract_content_urls(article, base_url=target_url, start_url=crawl_scope_url)
+      extra = (_extract_book_index_urls(article, base_url=target_url, start_url=crawl_scope_url)
+               if _is_link_index(article) else [])
       for link in extra:
         key = _canonicalize_url(link)
         if key in discovered:

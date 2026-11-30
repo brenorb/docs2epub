@@ -191,3 +191,145 @@ def test_next_crawl_resolves_relative_links(monkeypatch, use_explicit_base):
 
   assert [chapter.url for chapter in chapters] == [start_url, nested_url, final_url]
   assert fetched == [start_url, nested_url, final_url]
+
+
+def test_directory_scope_preserves_version_directory():
+  from docs2epub.docusaurus_next import _infer_root_path
+  assert _infer_root_path("https://example.com/en/stable/") == "/en/stable"
+
+
+def test_page_title_precedes_toc_heading():
+  from bs4 import BeautifulSoup
+  from docs2epub.docusaurus_next import _extract_title
+  body = BeautifulSoup('<main><aside><h2>On this page</h2></aside><h1>Skills</h1><p>Text</p></main>', "lxml")
+  assert _extract_title(body.main, fallback_index=1) == "Skills"
+
+
+def test_index_without_sidebar_expands_book_links(monkeypatch):
+  import requests
+  pages = {
+    "https://example.com/": '<main><h1>Index</h1><ol><li><a href="/one/">One</a></li><li><a href="/two/">Two</a></li></ol></main>',
+    "https://example.com/one": '<article><h1>One</h1><p>First chapter.</p></article>',
+    "https://example.com/two": '<article><h1>Two</h1><p>Second chapter.</p></article>',
+  }
+  def get(self, url, **kwargs):
+    r = requests.Response()
+    r.status_code = 200
+    r._content = pages[url].encode()
+    r.url = url
+    return r
+  monkeypatch.setattr(requests.Session, "get", get)
+  chapters = iter_docusaurus_next(DocusaurusNextOptions("https://example.com/", sleep_s=0))
+  assert [c.title for c in chapters] == ["Index", "One", "Two"]
+
+
+def test_html_encoding_honors_meta_charset():
+  from docs2epub.docusaurus_next import _response_soup
+  import requests
+  r = requests.Response()
+  r._content = '<meta charset="utf-8"><h1>What’s new?</h1>'.encode()
+  r.encoding = "ISO-8859-1"
+  assert _response_soup(r).h1.get_text() == "What’s new?"
+
+
+def test_embedded_book_shell_uses_the_primary_frame(monkeypatch):
+  import requests
+  pages = {
+    "https://example.com/book": '<main>Loading book<iframe src="https://content.example.org/book.html"></iframe></main>',
+    "https://content.example.org/book.html": '<article><h1>Embedded Book</h1><p>Actual book content.</p></article>',
+  }
+  def get(self, url, **kwargs):
+    r = requests.Response()
+    r.status_code = 200
+    r._content = pages[url].encode()
+    r.url = url
+    return r
+  monkeypatch.setattr(requests.Session, "get", get)
+  chapters = iter_docusaurus_next(DocusaurusNextOptions("https://example.com/book", sleep_s=0))
+  assert chapters[0].title == "Embedded Book"
+  assert chapters[0].url == "https://content.example.org/book.html"
+
+
+def test_static_navigation_component_exposes_book_chapters(monkeypatch):
+  import requests
+  pages = {
+    "https://example.com/": '<script src="nav.js"></script><navigation-dropdown></navigation-dropdown><article><h1>Book</h1><p>Intro.</p></article>',
+    "https://example.com/nav.js": 'this.innerHTML = `<nav class="chapter-nav"><ol><li><a href="/c/one">One</a></li></ol></nav>`;',
+    "https://example.com/c/one": '<article><h1>One</h1><p>Chapter.</p></article>',
+  }
+  def get(self, url, **kwargs):
+    r = requests.Response()
+    r.status_code = 200
+    r._content = pages[url].encode()
+    r.url = url
+    return r
+  monkeypatch.setattr(requests.Session, "get", get)
+  chapters = iter_docusaurus_next(DocusaurusNextOptions("https://example.com/", sleep_s=0))
+  assert [c.title for c in chapters] == ["Book", "One"]
+
+
+def test_redirect_aliases_do_not_duplicate_chapters(monkeypatch):
+  import requests
+  def get(self, url, **kwargs):
+    r = requests.Response()
+    r.status_code = 200
+    if url == "https://example.com/":
+      r._content = b'<main><h1>Index</h1><a href="http://example.com/one">One</a><a href="https://example.com/one">One</a></main>'
+      r.url = url
+    else:
+      r._content = b'<article><h1>One</h1><p>Text</p></article>'
+      r.url = "https://example.com/one"
+    return r
+  monkeypatch.setattr(requests.Session, "get", get)
+  chapters = iter_docusaurus_next(DocusaurusNextOptions("https://example.com/", sleep_s=0))
+  assert [c.title for c in chapters] == ["Index", "One"]
+
+
+def test_prose_links_do_not_expand_into_other_books(monkeypatch):
+  import requests
+  pages = {
+    "https://example.com/": '<main><h1>Index</h1><a href="/one">One</a></main>',
+    "https://example.com/one": '<article><h1>One</h1><p>This chapter explains its subject at length and includes a citation to <a href="/other-book">another book</a>. That citation is not part of this book.</p></article>',
+  }
+  def get(self, url, **kwargs):
+    r = requests.Response()
+    r.status_code = 200
+    r._content = pages[url].encode()
+    r.url = url
+    return r
+  monkeypatch.setattr(requests.Session, "get", get)
+  chapters = iter_docusaurus_next(DocusaurusNextOptions("https://example.com/", sleep_s=0))
+  assert len(chapters) == 2
+
+
+def test_github_book_index_expands_asciidoc_chapters(monkeypatch):
+  import requests
+  start = "https://github.com/example/book/blob/main/BOOK.md"
+  raw = "https://raw.githubusercontent.com/example/book/main/"
+  pages = {
+    start: (503, "Unavailable"),
+    raw + "BOOK.md": (200, "# Book\n\n## [First](first.adoc)\n## [Second](second.adoc)"),
+    raw + "first.adoc": (200, "== First\n\nFirst chapter."),
+    raw + "second.adoc": (200, "== Second\n\nSecond chapter."),
+  }
+  def get(self, url, **kwargs):
+    status, text = pages[url]
+    r = requests.Response()
+    r.status_code = status
+    r._content = text.encode()
+    r.url = url
+    return r
+  monkeypatch.setattr(requests.Session, "get", get)
+  chapters = iter_docusaurus_next(DocusaurusNextOptions(start, sleep_s=0))
+  assert [c.title for c in chapters] == ["Book", "First", "Second"]
+  assert "First chapter." in chapters[1].html
+
+
+def test_book_index_uses_dominant_chapter_list():
+  from bs4 import BeautifulSoup
+  from docs2epub.docusaurus_next import _extract_book_index_urls
+  links = "".join(f'<li><a href="/chapter-{i}">Chapter {i}</a></li>' for i in range(12))
+  content = BeautifulSoup(f'<main><h1>Index</h1><ol>{links}</ol><h2>Other books</h2><ul><li><a href="/other">Other</a></li></ul></main>', "lxml").main
+  urls = _extract_book_index_urls(content, base_url="https://example.com/", start_url="https://example.com/")
+  assert len(urls) == 12
+  assert "https://example.com/other" not in urls
