@@ -74,8 +74,12 @@ def _prepare_images(chapters: list[Chapter], *, keep_images: bool):
   images: dict[str, epub.EpubItem] = {}
   with tempfile.TemporaryDirectory(prefix="docs2epub-images-") as temporary:
     processor = KindleImageProcessor(assets_dir=Path(temporary) / "assets") if keep_images else None
-    for chapter in chapters:
-      soup = BeautifulSoup(chapter.html, "lxml")
+    documents = [BeautifulSoup(chapter.html, "lxml") for chapter in chapters]
+    if processor is not None:
+      processor.prefetch((str(image.get("src") or ""), chapter.url)
+                         for chapter, soup in zip(chapters, documents, strict=True)
+                         for image in soup.find_all("img"))
+    for chapter, soup in zip(chapters, documents, strict=True):
       chapter_images = soup.find_all("img")
       if not chapter_images:
         prepared.append(chapter)

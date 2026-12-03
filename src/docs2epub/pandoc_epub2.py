@@ -6,6 +6,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
+from bs4 import BeautifulSoup
 
 from .epub2_html import prepare_documents, wrap_document
 from .epub2_math import embed_formulas
@@ -66,14 +67,20 @@ def build_epub2_with_pandoc(
   with tempfile.TemporaryDirectory(prefix="docs2epub-pandoc-") as tmp:
     tmp_path = Path(tmp)
     image_processor = KindleImageProcessor(assets_dir=tmp_path / "assets") if opts.keep_images else None
+    sources = [BeautifulSoup(ch.html, "lxml") for ch in chapter_list]
+    if image_processor is not None:
+      image_processor.prefetch((str(image.get("src") or ""), ch.url)
+                               for ch, soup in zip(chapter_list, sources, strict=True)
+                               for image in soup.find_all("img"))
 
     fragments = [
       clean_html_for_kindle_epub2(
-        ch.html, keep_images=opts.keep_images, base_url=ch.url,
+        soup, keep_images=opts.keep_images, base_url=ch.url,
         image_rewriter=image_processor.rewrite if image_processor is not None else None,
       )
-      for ch in chapter_list
+      for ch, soup in zip(chapter_list, sources, strict=True)
     ]
+    del sources
     documents = prepare_documents(chapter_list, fragments)
     embed_formulas(pandoc, documents, tmp_path / "assets")
     html_files: list[str] = []

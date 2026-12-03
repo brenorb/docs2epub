@@ -8,7 +8,7 @@ from .html_blocks import promote_paragraph_blocks
 
 
 def clean_html_for_kindle_epub2(
-  html_fragment: str,
+  html_fragment: str | BeautifulSoup,
   *,
   keep_images: bool,
   base_url: str | None = None,
@@ -20,7 +20,7 @@ def clean_html_for_kindle_epub2(
   and tags that commonly cause Send-to-Kindle conversion issues.
   """
 
-  soup = BeautifulSoup(html_fragment, "lxml")
+  soup = html_fragment if isinstance(html_fragment, BeautifulSoup) else BeautifulSoup(html_fragment, "lxml")
 
   for img in list(soup.find_all("img")):
     src = str(img.get("src") or "")

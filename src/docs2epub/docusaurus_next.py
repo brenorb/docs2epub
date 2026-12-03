@@ -11,6 +11,7 @@ from markdown import markdown as render_markdown
 
 from .book_links import remove_heading_keep_anchor
 from .model import Chapter
+from .http import fetch_responses
 
 
 DEFAULT_USER_AGENT = "docs2epub/0.1 (+https://github.com/brenorb/docs2epub)"
@@ -684,9 +685,20 @@ def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
   visited: set[str] = set()
   chapters: list[Chapter] = []
   resolved_urls: dict[str, str] = {}
+  prefetched: dict[str, requests.Response | requests.RequestException] = {}
+
+  def fetch_response(target_url: str) -> requests.Response:
+    resp = prefetched.pop(target_url, None)
+    if isinstance(resp, requests.RequestException):
+      raise resp
+    if resp is None:
+      resp = session.get(target_url, timeout=options.timeout)
+    elif hasattr(session, "cookies"):
+      session.cookies.update(resp.cookies)
+    return resp
 
   def fetch_soup(target_url: str) -> BeautifulSoup:
-    resp = session.get(target_url, timeout=options.timeout)
+    resp = fetch_response(target_url)
     resp.raise_for_status()
     resolved_urls[target_url] = getattr(resp, "url", None) or target_url
     return _response_soup(resp)
@@ -750,7 +762,6 @@ def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
       sidebar_urls = _extract_book_index_urls(content, base_url=base_url, start_url=crawl_scope_url)
   llms_index_url = _extract_llms_index_url(initial_soup, base_url=base_url, start_url=crawl_scope_url)
   initial_key = _canonicalize_url(url)
-  github_markdown_seen: set[str] = set()
   markdown_seen: set[str] = set()
 
   def consume_markdown_url(raw_url: str) -> None:
@@ -761,12 +772,15 @@ def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
 
     while True:
       key = _canonicalize_url(current_url)
+      if key in markdown_seen:
+        prefetched.pop(current_url, None)
+        return
       if key in redirects_seen:
         return
       redirects_seen.add(key)
 
       try:
-        resp = session.get(current_url, timeout=options.timeout)
+        resp = fetch_response(current_url)
         resp.raise_for_status()
       except requests.HTTPError as exc:
         status = exc.response.status_code if exc.response is not None else None
@@ -810,8 +824,7 @@ def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
           if str(a["href"]).startswith(source_directory)
           and urlparse(str(a["href"])).path.endswith((*_MARKDOWN_EXTENSIONS, ".adoc", ".asciidoc"))
         ))
-        for linked_source in linked_sources:
-          consume_markdown_url(linked_source)
+        consume_markdown_urls(linked_sources)
 
       if options.sleep_s > 0 and (options.max_pages is None or len(chapters) < options.max_pages):
         import time
@@ -820,15 +833,30 @@ def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
 
       return
 
-  def consume_github_markdown(raw_url: str) -> None:
-    github_markdown_seen.add(_canonicalize_url(raw_url))
-    consume_markdown_url(raw_url)
+  def consume_markdown_urls(urls: list[str]) -> None:
+    idx = 0
+    while idx < len(urls):
+      if options.max_pages is not None and len(chapters) >= options.max_pages:
+        break
+      remaining = options.max_pages - len(chapters) if options.max_pages is not None else 4
+      batch = urls[idx:idx + min(4, remaining)]
+      pending = [target for target in batch
+                 if _canonicalize_url(target) not in markdown_seen and target not in prefetched]
+      # A Markdown page can recursively introduce chapters before its siblings.
+      # With a page cap, fetch only the next page whose content is required.
+      if options.sleep_s == 0 and options.max_pages is None and len(pending) > 1:
+        prefetched.update(fetch_responses(pending, headers=session.headers,
+          cookies=getattr(session, "cookies", None), timeout=options.timeout))
+      for target in batch:
+        consume_markdown_url(target)
+      idx += len(batch)
 
   def consume_page(target_url: str, *, soup: BeautifulSoup | None = None) -> Tag | None:
     if options.max_pages is not None and len(chapters) >= options.max_pages:
       return None
     key = _canonicalize_url(target_url)
     if key in visited:
+      prefetched.pop(target_url, None)
       return None
 
     page_soup = soup
@@ -882,27 +910,21 @@ def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
     return article
 
   if github_tree_urls:
-    for target_url in github_tree_urls:
-      if options.max_pages is not None and len(chapters) >= options.max_pages:
-        break
-      consume_github_markdown(target_url)
+    consume_markdown_urls(github_tree_urls)
     return chapters
 
   if github_blob_raw_url:
-    consume_github_markdown(github_blob_raw_url)
+    consume_markdown_url(github_blob_raw_url)
     return chapters
 
   if llms_index_url and not sidebar_urls:
     llms_resp = session.get(llms_index_url, timeout=options.timeout)
     llms_resp.raise_for_status()
-    for target_url in _extract_llms_urls(
+    consume_markdown_urls(_extract_llms_urls(
       llms_resp.text,
       index_url=llms_index_url,
       start_url=crawl_scope_url,
-    ):
-      if options.max_pages is not None and len(chapters) >= options.max_pages:
-        break
-      consume_markdown_url(target_url)
+    ))
     return chapters
 
   if sidebar_urls:
@@ -916,6 +938,13 @@ def iter_docusaurus_next(options: DocusaurusNextOptions) -> list[Chapter]:
         break
       target_url = queue[idx]
       use_soup = initial_soup if _canonicalize_url(target_url) == initial_key else None
+      if options.sleep_s == 0 and use_soup is None and not prefetched:
+        remaining = options.max_pages - len(chapters) if options.max_pages is not None else 4
+        batch = [target for target in queue[idx:idx + min(4, remaining)]
+                 if _canonicalize_url(target) not in visited]
+        if len(batch) > 1:
+          prefetched.update(fetch_responses(batch, headers=session.headers,
+            cookies=getattr(session, "cookies", None), timeout=options.timeout))
       article = consume_page(target_url, soup=use_soup)
       if article is None:
         idx += 1

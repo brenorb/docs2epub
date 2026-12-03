@@ -338,3 +338,118 @@ def test_book_index_uses_dominant_chapter_list():
   urls = _extract_book_index_urls(content, base_url="https://example.com/", start_url="https://example.com/")
   assert len(urls) == 12
   assert "https://example.com/other" not in urls
+
+
+def test_index_requests_overlap_without_changing_chapter_order_or_session_cookies(monkeypatch):
+  from threading import Barrier, Lock
+  import requests
+  barrier = Barrier(4, timeout=3)
+  calls = []
+  lock = Lock()
+  def get(self, url, **kwargs):
+    response = requests.Response()
+    response.url = url
+    response.status_code = 200
+    if url == "https://example.com/":
+      self.cookies.set("reader", "session")
+      html = '<nav class="menu">' + "".join(f'<a href="/{i}">Chapter {i}</a>' for i in range(4)) + '</nav><article><h1>Index</h1><p>Book introduction.</p></article>'
+    else:
+      assert self.cookies.get("reader") == "session"
+      with lock:
+        calls.append(url)
+      barrier.wait()
+      html = f'<article><h1>Chapter {url[-1]}</h1><p>Chapter text.</p></article>'
+    response._content = html.encode()
+    return response
+  monkeypatch.setattr(requests.Session, "get", get)
+  chapters = iter_docusaurus_next(DocusaurusNextOptions("https://example.com/", sleep_s=0))
+  assert [chapter.title for chapter in chapters] == ["Index", "Chapter 0", "Chapter 1", "Chapter 2", "Chapter 3"]
+  assert len(calls) == 4
+
+
+def test_index_prefetch_respects_max_pages(monkeypatch):
+  import requests
+  calls = []
+  def get(self, url, **kwargs):
+    calls.append(url)
+    response = requests.Response()
+    response.url = url
+    response.status_code = 200
+    html = '<nav class="menu">' + "".join(f'<a href="/{i}">Chapter {i}</a>' for i in range(6)) + '</nav><article><h1>Page</h1><p>Book content.</p></article>'
+    response._content = html.encode()
+    return response
+  monkeypatch.setattr(requests.Session, "get", get)
+  chapters = iter_docusaurus_next(DocusaurusNextOptions("https://example.com/", sleep_s=0, max_pages=2))
+  assert len(chapters) == 2
+  assert calls == ["https://example.com/", "https://example.com/0"]
+
+
+def test_markdown_index_downloads_overlap_and_preserve_chapter_order(monkeypatch):
+  from threading import Barrier
+  import requests
+  barrier = Barrier(4, timeout=3)
+  raw = "https://raw.githubusercontent.com/example/book/main/"
+  def get(self, url, **kwargs):
+    r = requests.Response()
+    r.status_code = 200
+    r.url = url
+    if url == "https://github.com/example/book/blob/main/BOOK.md":
+      r.status_code = 503
+      text = "Unavailable"
+    elif url == raw + "BOOK.md":
+      text = "# Book\n\n" + "\n".join(f"## [{i}]({i}.md)" for i in range(4))
+    else:
+      barrier.wait()
+      text = f"# Chapter {url[-4]}\n\nChapter text."
+    r._content = text.encode()
+    return r
+  monkeypatch.setattr(requests.Session, "get", get)
+  chapters = iter_docusaurus_next(DocusaurusNextOptions("https://github.com/example/book/blob/main/BOOK.md", sleep_s=0))
+  assert [c.title for c in chapters] == ["Book", "Chapter 0", "Chapter 1", "Chapter 2", "Chapter 3"]
+
+
+def test_nested_markdown_index_does_not_prefetch_past_page_limit(monkeypatch):
+  import requests
+  raw = "https://raw.githubusercontent.com/example/book/main/"
+  pages = {
+    "https://github.com/example/book/blob/main/BOOK.md": (503, "Unavailable"),
+    raw + "BOOK.md": (200, "# Book\n\n## [Category](category.md)\n## [Unused](unused.md)"),
+    raw + "category.md": (200, "# Category\n\n## [Child](child.md)"),
+    raw + "child.md": (200, "# Child\n\nBody."),
+  }
+  calls = []
+  def get(self, url, **kwargs):
+    calls.append(url)
+    status, text = pages[url]
+    r = requests.Response()
+    r.status_code = status
+    r.url = url
+    r._content = text.encode()
+    return r
+  monkeypatch.setattr(requests.Session, "get", get)
+  chapters = iter_docusaurus_next(DocusaurusNextOptions("https://github.com/example/book/blob/main/BOOK.md", sleep_s=0, max_pages=3))
+  assert [c.title for c in chapters] == ["Book", "Category", "Child"]
+  assert raw + "unused.md" not in calls
+
+
+def test_positive_crawl_delay_keeps_requests_on_the_calling_thread(monkeypatch):
+  from threading import get_ident
+  import requests
+  owner = get_ident()
+  events = []
+  def get(self, url, **kwargs):
+    assert get_ident() == owner
+    events.append(("get", url))
+    r = requests.Response()
+    r.status_code = 200
+    r.url = url
+    r._content = ('<nav class="menu"><a href="/one">One</a><a href="/two">Two</a></nav>'
+                  '<article><h1>Page</h1><p>Body.</p></article>').encode()
+    return r
+  monkeypatch.setattr(requests.Session, "get", get)
+  monkeypatch.setattr("time.sleep", lambda seconds: events.append(("sleep", seconds)))
+  chapters = iter_docusaurus_next(DocusaurusNextOptions("https://example.com/", sleep_s=0.25, max_pages=3))
+  assert len(chapters) == 3
+  assert events == [("get", "https://example.com/"), ("sleep", 0.25),
+                    ("get", "https://example.com/one"), ("sleep", 0.25),
+                    ("get", "https://example.com/two")]

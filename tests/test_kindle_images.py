@@ -114,3 +114,42 @@ def test_failed_image_download_is_cached(tmp_path):
   assert processor.rewrite("/missing.png", "https://example.com") is None
   assert processor.rewrite("/missing.png", "https://example.com") is None
   assert session.calls == 1
+
+
+def test_prefetch_overlaps_unique_downloads_and_caches_failures(monkeypatch, tmp_path):
+  from threading import Barrier, Lock
+  import requests
+  barrier = Barrier(4, timeout=3)
+  calls = []
+  lock = Lock()
+  class Session:
+    def __init__(self):
+      self.headers = {}
+    def get(self, url, timeout):
+      with lock:
+        calls.append(url)
+      barrier.wait()
+      if url.endswith("missing"):
+        raise requests.Timeout("missing")
+      return DummyResponse(content=PNG_1X1, content_type="image/png")
+    def close(self):
+      pass
+  monkeypatch.setattr("docs2epub.kindle_images.requests.Session", Session)
+  processor = KindleImageProcessor(assets_dir=tmp_path / "assets")
+  sources = [(f"/{name}", "https://example.com/book") for name in ("one", "two", "three", "missing", "one")]
+  processor.prefetch(sources)
+  assert len(calls) == 4
+  for source, base in sources[:3]:
+    target = processor.rewrite(source, base)
+    assert target is not None and (tmp_path / target).is_file()
+  assert processor.rewrite("/missing", "https://example.com/book") is None
+  assert len(calls) == 4
+
+
+def test_prefetch_preserves_explicit_session_and_ignores_non_http_sources(tmp_path):
+  session = DummySession({"https://example.com/one.png": DummyResponse(content=PNG_1X1, content_type="image/png")})
+  processor = KindleImageProcessor(assets_dir=tmp_path / "assets", session=session)
+  processor.prefetch([("/one.png", "https://example.com/book"), ("data:image/png;base64,abc", ""),
+                      ("file:///secret", ""), ("", "")])
+  assert session.calls == ["https://example.com/one.png"]
+  assert processor.rewrite("/one.png", "https://example.com/book") is not None

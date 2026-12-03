@@ -3,10 +3,20 @@ from __future__ import annotations
 import hashlib
 import io
 from pathlib import Path
+from collections.abc import Iterable
+from contextlib import closing
 from urllib.parse import urljoin, urlparse
 
 import requests
 from PIL import Image, UnidentifiedImageError
+from .http import fetch_responses
+
+
+def _asset_url(src: str, base_url: str) -> str | None:
+  if not src.strip():
+    return None
+  url = urljoin(base_url, src.strip())
+  return url if urlparse(url).scheme in {"http", "https"} else None
 
 
 def _svg_to_png_bytes(raw_svg: bytes) -> bytes:
@@ -49,19 +59,13 @@ class KindleImageProcessor:
     self.assets_dir = Path(assets_dir)
     self.assets_dir.mkdir(parents=True, exist_ok=True)
     self._session = session or requests.Session()
+    self._owns_session = session is None
     self._timeout_s = timeout_s
     self._cache: dict[str, str | None] = {}
 
   def rewrite(self, src: str, base_url: str) -> str | None:
-    raw_src = src.strip()
-    if not raw_src:
-      return None
-    if raw_src.startswith(("data:", "cid:")):
-      return None
-
-    abs_url = urljoin(base_url, raw_src)
-    parsed = urlparse(abs_url)
-    if parsed.scheme not in {"http", "https"}:
+    abs_url = _asset_url(src, base_url)
+    if abs_url is None:
       return None
 
     if abs_url in self._cache:
@@ -71,9 +75,32 @@ class KindleImageProcessor:
     self._cache[abs_url] = rel
     return rel
 
+  def prefetch(self, sources: Iterable[tuple[str, str]], *, max_workers: int = 4) -> None:
+    """Download unique assets concurrently, then convert on the calling thread."""
+    if max_workers < 1:
+      raise ValueError("max_workers must be positive")
+    if not self._owns_session or max_workers == 1:
+      # Custom sessions may carry state that cannot be safely cloned or shared.
+      for src, base_url in sources:
+        self.rewrite(src, base_url)
+      return
+    urls = dict.fromkeys(url for src, base in sources if (url := _asset_url(src, base)) is not None)
+    pending = (url for url in urls if url not in self._cache)
+    with closing(fetch_responses(
+      pending, headers=self._session.headers, timeout=self._timeout_s, max_workers=max_workers,
+    )) as responses:
+      for url, response in responses:
+        self._cache[url] = None if isinstance(response, requests.RequestException) else self._store_response(url, response)
+
   def _download_and_convert(self, abs_url: str) -> str | None:
     try:
       response = self._session.get(abs_url, timeout=self._timeout_s)
+    except requests.RequestException:
+      return None
+    return self._store_response(abs_url, response)
+
+  def _store_response(self, abs_url: str, response: requests.Response) -> str | None:
+    try:
       response.raise_for_status()
     except requests.RequestException:
       return None

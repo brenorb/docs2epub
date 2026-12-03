@@ -15,6 +15,9 @@ def _make_session(pages: dict[str, str]):
     def __init__(self) -> None:
       self.headers = {}
 
+    def close(self) -> None:
+      pass
+
     def get(self, url: str, timeout: int = 30) -> DummyResponse:
       if url not in pages:
         raise AssertionError(f"unexpected url fetch: {url}")
@@ -40,6 +43,9 @@ def _make_session_with_status(pages: dict[str, tuple[int, str]]):
   class DummySession:
     def __init__(self) -> None:
       self.headers = {}
+
+    def close(self) -> None:
+      pass
 
     def get(self, url: str, timeout: int = 30) -> DummyResponse:
       if url not in pages:

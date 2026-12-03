@@ -8,6 +8,12 @@ iframe are also supported. GitHub Markdown book indexes can link to Markdown
 or AsciiDoc chapters. AsciiDoc includes are fetched within the source directory;
 local file includes and executable source directives are blocked.
 
+Image downloads use up to four concurrent requests and share a per-book cache.
+With `--sleep-s 0`, indexed HTML pages and unrestricted Markdown crawls also use
+up to four concurrent requests while retaining chapter order. The default crawl
+delay is honored. Page-limited Markdown traversal fetches each page as needed
+because an index may introduce nested chapters before its siblings.
+
 When multiple scraped pages link to each other, docs2epub rewrites those links to stay inside the generated EPUB.
 Both EPUB2 and EPUB3 preserve paragraph blocks declared with `data-as="p"`, so
 headings remain separate from the following text on documentation frontends.
