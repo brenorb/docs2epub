@@ -11,6 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Pandoc for offline EPUB2 integration tests
+        id: pandoc
+        background: true
+        run: sudo apt-get update && sudo apt-get install -y pandoc
+
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
@@ -24,8 +29,8 @@ jobs:
       - name: Install deps
         run: uv sync --extra dev
 
-      - name: Install Pandoc for offline EPUB2 integration tests
-        run: sudo apt-get update && sudo apt-get install -y pandoc
+      - wait: pandoc
+      - run: pandoc --version
 
       - name: Run tests
         run: uv run pytest
